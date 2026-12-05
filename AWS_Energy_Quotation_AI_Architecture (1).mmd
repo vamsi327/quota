@@ -1,0 +1,70 @@
+flowchart TB
+  %% AWS Energy Quotation AI - proposed target architecture
+
+  subgraph ING["1. Process knowledge ingestion"]
+    SOR["Soroco process capture<br/>PDFs, screenshots, process reports"]
+    S3RAW[("Amazon S3<br/>raw / incoming")]
+    EVT["Amazon EventBridge"]
+    Q["Amazon SQS<br/>ingestion queue + DLQ"]
+    L1["Lambda 1<br/>Validate, deduplicate,<br/>submit extraction job"]
+    BDA["Amazon Bedrock<br/>Data Automation"]
+    L2["Lambda 2<br/>Retrieve extraction results,<br/>normalise, quality-check"]
+    L3["Lambda 3<br/>Publish approved content,<br/>update manifest, start sync"]
+    S3CUR[("Amazon S3<br/>curated knowledge prefix")]
+    KB["Amazon Bedrock Knowledge Base<br/>Process catalogue + RAG"]
+    SOR --> S3RAW --> EVT --> Q --> L1 --> BDA
+    BDA -->|completion event| EVT
+    EVT --> L2 --> L3 --> S3CUR --> KB
+  end
+
+  subgraph RUN["2. Live quotation workflow"]
+    USER["Commercial user / operator"]
+    PORTAL["Quotation portal / UI"]
+    COG["Amazon Cognito"]
+    APIGW["Amazon API Gateway"]
+    AGENT["Amazon Bedrock AgentCore Runtime<br/>Agent / orchestration"]
+    GATE["AgentCore Gateway<br/>Tool access"]
+    SFN["AWS Step Functions<br/>Durable workflow + approvals"]
+    VALID["Validation service<br/>Units, required fields, rules"]
+    CALC["Deterministic calculation service<br/>Decimal arithmetic, pricing rules"]
+    EDISONAD["Edison adapter"]
+    REPORT["Report / PDF generation"]
+    APPROVE["Human review and approval"]
+    ESIGN["E-signature service"]
+    OUT["Customer quotation + signed contract"]
+    USER --> PORTAL --> COG --> APIGW --> AGENT
+    AGENT <-->|retrieve process guidance| KB
+    AGENT --> GATE --> SFN
+    SFN --> VALID --> CALC --> EDISONAD
+    EDISONAD <--> EDISON["Edison<br/>quotation platform"]
+    SFN --> REPORT
+    REPORT --> APPROVE
+    APPROVE -->|approved| ESIGN --> OUT
+    APPROVE -->|changes required| PORTAL
+  end
+
+  subgraph DATA["3. Shared data and platform services"]
+    DDB[("Amazon DynamoDB<br/>quotation state, process catalogue,<br/>idempotency, audit references")]
+    S3DOC[("Amazon S3<br/>generated reports and documents")]
+    SEC["IAM · AWS KMS · Secrets Manager<br/>least privilege, encryption, secrets"]
+    OBS["Amazon CloudWatch<br/>logs, metrics, alarms"]
+    AGOBS["AgentCore observability<br/>traces, evaluations"]
+    CICD["CI/CD pipeline<br/>IaC, application and prompt releases"]
+    CT["AWS CloudTrail<br/>account activity"]
+  end
+
+  SFN <--> DDB
+  REPORT --> S3DOC
+  L1 -.-> OBS
+  L2 -.-> OBS
+  L3 -.-> OBS
+  AGENT -.-> AGOBS
+  SFN -.-> OBS
+  SEC -.-> ING
+  SEC -.-> RUN
+  CICD -.-> ING
+  CICD -.-> RUN
+  CT -.-> SEC
+
+  PRINCIPLE["Design principle:<br/>AI retrieves and explains process knowledge;<br/>deterministic services validate and calculate;<br/>Step Functions controls the workflow;<br/>a person approves the customer-facing release."]
+  PRINCIPLE --- RUN
